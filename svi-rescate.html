@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>SVI · Rescate low-poly</title>
+<meta name="claude:search" content="Juego educativo 3D de gráficos low-poly sobre soporte vital instrumentalizado (SVI). Controlas a Ale: compresiones, ventilaciones con AMBÚ y DESA siguiendo un guión de reanimación 30:2 con quiz de frases de 5 segundos. Parecido a un simulador de RCP.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#10151c;--pn:#1b2330ee;--tx:#eef3f8;--ac:#ffd23f;--ok:#4cd07d;--ko:#ff5a4d;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%}
+#hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 14px;background:linear-gradient(#10151cf2,#10151c00);pointer-events:none}
+#st{font-weight:700;color:var(--ac)}#info{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;opacity:.9;margin-top:3px}
+#msg{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 128px);background:var(--pn);border-radius:12px;padding:10px 12px;min-height:44px}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:8px 10px calc(env(safe-area-inset-bottom,0px) + 10px);display:flex;flex-direction:column;gap:8px}
+#row{display:flex;gap:8px}
+button{font:inherit;font-weight:700;color:var(--tx);background:#2c3a4f;border:0;border-radius:14px;padding:14px 10px;flex:1}
+button:disabled{opacity:.35}button small{display:block;font-weight:400;opacity:.8}
+#act{background:var(--ac);color:#222}#bC{background:#c0392b}#bV{background:#2471a3}
+.beat:not(:disabled){animation:b .545s infinite}@keyframes b{50%{transform:scale(.94)}}
+#quiz,#ov{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:20px;background:#10151cd9}
+#quiz{background:#10151cb0}[hidden]{display:none!important}
+.card{max-width:440px;width:100%;display:flex;flex-direction:column;gap:10px;text-align:center}
+#qo{display:flex;flex-direction:column;gap:8px;width:100%;max-width:440px}
+#qb{width:100%;max-width:440px;height:8px;background:#333;border-radius:4px;margin:10px 0;overflow:hidden}#qb i{display:block;height:100%;width:100%;background:var(--ac)}
+.ok{background:var(--ok)!important;color:#111}.ko{background:var(--ko)!important}
+h1{margin:0}p{margin:0;opacity:.9}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="st"></div><div id="info"><span id="cy">Ciclos 30:2: 0/10</span><span id="rl"></span><span id="ds">DESA: apagado</span></div></div>
+<div id="msg">Preparando escena…</div>
+<div id="quiz" hidden><div id="qt" style="font-weight:700;text-align:center"></div><div id="qb"><i></i></div><div id="qo"></div></div>
+<div id="bar"><button id="act" hidden></button><div id="row">
+<button id="bC" disabled>🫀 Compresión<small id="cc">0/30</small></button>
+<button id="bV" disabled>🫁 Ventilar (AMBÚ)<small id="vc">0/2</small></button></div></div>
+<div id="ov"><div class="card"><h1>🚑 SVI · Rescate</h1>
+<p>Juegas como <b style="color:#6fdc7a">Ale</b> o como <b style="color:#6aa8ff">Jason</b>. Sigue el guión del Soporte Vital Instrumentalizado con tu compañero: compresiones, ventilaciones con AMBÚ y DESA. Cuando haya que cantar una frase, tienes 5 segundos para elegir la correcta.</p>
+<p>El juego termina tras 10 ciclos 30:2.</p><p style="font-size:13px">Elige tu personaje. Como Jason, además, colocas tú los parches y la cánula de Guedel con minijuegos.</p><button id="go">Jugar como Ale</button><button id="goJ">Jugar como Jason</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,$=id=>document.getElementById(id),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const R=new T.WebGLRenderer({canvas:$('c'),antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));
+const S=new T.Scene();S.background=new T.Color(0x10151c);
+const cam=new T.PerspectiveCamera(50,1,.1,100);
+let mode='wide';const ct=new T.Vector3(0,0,0),cp=new T.Vector3(0,22,13);
+function setCam(m){mode=m||mode;const p=innerWidth<innerHeight,h=mode=='wide'?(p?27:19):mode=='zoom'?(p?7:5.5):(p?14:9);
+ const t=mode=='wide'?[0,0,0]:mode=='zoom'?[-5.6,0,-4.9]:[-4.5,0,-4.5];cp.set(t[0],h,t[2]-h*.6);ct.set(...t)}
+const camT=new T.Vector3(0,0,0);
+function size(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();setCam()}
+addEventListener('resize',size);
+S.add(new T.AmbientLight(0xffffff,.65));const dl=new T.DirectionalLight(0xffffff,.9);dl.position.set(6,12,8);S.add(dl);
+const mat=c=>new T.MeshLambertMaterial({color:c,flatShading:true});
+function box(w,h,d,c,x,y,z,p){const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);(p||S).add(m);return m}
+// Escenario en L
+box(16,.2,6,0x5b6b7a,0,-.1,-5);box(6,.2,10,0x536373,5,-.1,3);
+const pts=[[-8,-8],[8,-8],[8,8],[2,8],[2,-2],[-8,-2]];
+pts.forEach((a,i)=>{if(i==2)return;const b=pts[(i+1)%6],dx=b[0]-a[0],dz=b[1]-a[1];
+ box(Math.abs(dx)+.3,1.2,Math.abs(dz)+.3,0xcfd8e3,(a[0]+b[0])/2,.6,(a[1]+b[1])/2)});
+[[-7,-3],[7,-7]].forEach(([x,z])=>{box(.5,.5,.5,0x7a5230,x,.25,z);const c=new T.Mesh(new T.ConeGeometry(.7,1.6,5),mat(0x3f9b4a));c.position.set(x,1.3,z);S.add(c)});
+function label(t,c){const k=document.createElement('canvas');k.width=256;k.height=64;const x=k.getContext('2d');x.font='bold 40px sans-serif';x.textAlign='center';x.fillStyle=c;x.fillText(t,128,46);
+ const s=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(k),transparent:true,depthTest:false}));s.scale.set(2.4,.6,1);s.position.y=3;return s}
+function person(shirt,name,col,tes){const g=new T.Group(),b=new T.Group();b.position.y=.8;g.add(b);
+ if(tes){[-.18,.18].forEach(x=>{box(.3,.45,.3,0x3a3f45,x,.58,0,g);box(.3,.35,.3,0xcfe83a,x,.175,0,g);box(.32,.06,.32,0xeeeeee,x,.25,0,g);box(.32,.12,.34,0x111111,x,.03,.02,g)})}else{box(.3,.8,.3,0x2b3a55,-.18,.4,0,g);box(.3,.8,.3,0x2b3a55,.18,.4,0,g)}
+ const torso=box(.8,.9,.4,shirt,0,.45,0,b);if(tes){box(.82,.26,.42,0xd62828,0,.13,0,b);box(.84,.06,.44,0xeeeeee,0,.13,0,b);box(.84,.06,.44,0xeeeeee,0,.55,0,b);box(.24,.06,.24,0xeeeeee,-.52,.5,0,b);box(.24,.06,.24,0xeeeeee,.52,.5,0,b)}box(.22,.8,.22,shirt,-.52,.4,0,b);box(.22,.8,.22,shirt,.52,.4,0,b);
+ const h=new T.Mesh(new T.IcosahedronGeometry(.34,0),mat(0xf2c18d));h.position.y1=0;h.position.y=1.2;b.add(h);
+ box(.6,.2,.6,0x3a2a1e,0,1.45,0,b);
+ if(name)g.add(label(name,col));g.b=b;g.torso=torso;g.pump=0;g.comp=false;return g}
+const ale=person(0xcfe83a,'Ale','#6fdc7a',1),jas=person(0xcfe83a,'Jason','#6aa8ff',1);
+ale.position.set(6.3,0,5.6);jas.position.set(6.3,0,4.6);ale.visible=jas.visible=false;S.add(ale,jas);
+const vic=new T.Group(),vp=person(0xd9382b,'Víctima','#ff6a5a');vp.rotation.x=-Math.PI/2;vic.add(vp);
+vic.rotation.y=Math.PI/2;vic.position.set(-3.9,.25,-5.5);S.add(vic);vic.v=0;
+// Material
+const ambu=new T.Group();box(.3,.14,.3,0xdfeaf2,0,0,0,ambu);box(.16,.16,.16,0xffffff,-.2,.04,0,ambu);ambu.bag=box(.6,.3,.3,0x2b7bd6,-.55,.1,0,ambu);ambu.position.set(-7.3,.2,-6.2);ambu.visible=false;ambu.s=0;S.add(ambu);
+const desa=new T.Group();box(.6,.35,.45,0xffd23f,0,0,0,desa);box(.3,.05,.2,0x222222,0,.2,0,desa);desa.position.set(-5.6,.2,-7.1);desa.visible=false;S.add(desa);
+const mkPad=()=>{const g=new T.Group();box(.34,.03,.28,0xffffff,0,0,0,g);box(.12,.035,.1,0xd62828,0,.01,0,g);g.visible=false;S.add(g);return g};
+const pad1=mkPad(),pad2=mkPad();
+const cables=[pad1,pad2].map(p=>{const l=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]),new T.LineBasicMaterial({color:0xffd23f}));l.frustumCulled=false;l.visible=false;S.add(l);return [l,p]});
+const tween=(o,to,ms)=>new Promise(r=>{const f=o.position.clone(),t0=performance.now();const k=()=>{const u=Math.min(1,(performance.now()-t0)/ms);o.position.lerpVectors(f,to,u);o.position.y+=Math.sin(u*Math.PI)*.4;u<1?requestAnimationFrame(k):r()};k()});
+const guedel=box(.3,.15,.15,0xff8c1a,-6.35,.55,-5.5);guedel.visible=false;
+function ambulance(body,stripe,name){const g=new T.Group();
+ box(2.2,1.5,2.4,body,0,1.05,-.6,g);box(2.2,1,1.1,body,0,.8,1.15,g);box(1.9,.45,.05,0x223344,0,1.1,1.72,g);
+ box(2.22,.25,3.7,stripe,0,.9,.05,g);box(2.0,.1,.4,0xaaaaaa,0,1.85,.9,g);
+ g.l1=box(.5,.2,.35,0xff2020,-.4,1.85,-.5,g);g.l2=box(.5,.2,.35,0x2060ff,.4,1.85,-.5,g);
+ [[-1.1,-1.2],[1.1,-1.2],[-1.1,1.1],[1.1,1.1]].forEach(([x,z])=>{const w=new T.Mesh(new T.CylinderGeometry(.4,.4,.3,8),mat(0x222222));w.rotation.z=Math.PI/2;w.position.set(x,.4,z);g.add(w)});
+ const lb=label(name,'#ffd23f');lb.position.set(0,3,0);g.add(lb);S.add(g);return g}
+const ambA=ambulance(0xf5c518,0xd62828,'SVB');ambA.position.set(7,0,5);ambA.rotation.y=Math.PI;
+const ambB=ambulance(0xffe04a,0x1e5bd8,'SVA');ambB.position.set(3.3,0,26);ambB.rotation.y=Math.PI;ambB.visible=false;
+// Bucle
+const movers=[ale,jas];const clk=new T.Clock();let tm=0;
+function loop(){requestAnimationFrame(loop);const dt=Math.min(clk.getDelta(),.05);tm+=dt;
+ movers.forEach(c=>{let mv=0;if(c.t){const dx=c.t.x-c.position.x,dz=c.t.z-c.position.z,d=Math.hypot(dx,dz),s=4*dt;
+  if(d<=s){c.position.x=c.t.x;c.position.z=c.t.z;const r=c.t.r;c.t=null;r()}else{c.position.x+=dx/d*s;c.position.z+=dz/d*s;c.rotation.y=Math.atan2(dx,dz);mv=1}}
+  c.position.y=mv?Math.abs(Math.sin(tm*10))*.07:0;c.pump=Math.max(0,c.pump-dt*5);c.b.rotation.x=c.comp?.35+.3*c.pump:(c.lean||0)});
+ const dip=Math.max(ale.comp?ale.pump:0,jas.comp?jas.pump:0);vic.position.y=.25-.06*dip;
+ ambu.s=Math.max(0,ambu.s-dt*3);ambu.bag.scale.set(1,1-.5*ambu.s,1-.3*ambu.s);cables.forEach(([l,p])=>{l.visible=p.visible;if(p.visible){const a=l.geometry.attributes.position;a.setXYZ(0,desa.position.x,.3,desa.position.z);a.setXYZ(1,p.position.x,p.position.y,p.position.z);a.needsUpdate=true}});vic.v=Math.max(0,vic.v-dt*1.5);vp.torso.scale.z=1+.5*vic.v;
+ [ambA,ambB].forEach(a=>{const on=Math.sin(tm*12)>0;a.l1.visible=on;a.l2.visible=!on});
+ if(ambB.drive){const d=ambB.drive,sp=Math.min(9,(ambB.position.z-d.z1)*1.3+.6);ambB.position.z-=sp*dt;if(ambB.position.z<=d.z1){ambB.position.z=d.z1;const r=d.r;ambB.drive=null;r()}}
+ cam.position.lerp(cp,.04);camT.lerp(ct,.04);cam.lookAt(camT);R.render(S,cam)}
+size();loop();
+// Utilidades de juego
+const go=(c,x,z)=>new Promise(r=>{c.t={x,z,r}});
+const face=c=>{c.rotation.y=Math.atan2(-5.2-c.position.x,-5.5-c.position.z)};
+const col={Ale:'#6fdc7a',Jason:'#6aa8ff',DESA:'#ffd23f','Médico':'#ff9d5c'};
+const say=(w,t)=>{$('msg').innerHTML=`<b style="color:${col[w]||'#fff'}">${w}:</b> ${t}`;if(w!='Ale')speak(w,t)};
+const step=(n,t)=>{$('st').textContent=`Paso ${n}/9 · ${t}`};
+const actB=$('act'),bC=$('bC'),bV=$('bV');
+const act=l=>new Promise(r=>{actB.textContent=l;actB.hidden=false;actB.onclick=()=>{actB.hidden=true;r()}});
+let errors=0,goodC=0,totC=0,last=0,nCy=0,tDesa=0;const roles={aleComp:true};
+const SL={chest:[-5.2,-4.3],head:[-6.9,-5.5]};
+function quiz(who,q,ok,fakes){return new Promise(res=>{const o=[ok,...fakes].sort(()=>Math.random()-.5),box=$('quiz');
+ $('qt').textContent=`${who} debe decir: ${q}`;$('qo').innerHTML='';box.hidden=false;let done=false;const bar=$('qb').firstChild,t0=performance.now();
+ const fin=(b,right)=>{if(done)return;done=true;clearInterval(iv);if(!right)errors++;speak(who,ok);
+  [...$('qo').children].forEach(x=>{if(x.textContent==ok)x.classList.add('ok')});if(b&&!right)b.classList.add('ko');
+  $('qt').textContent=right?'✔ ¡Correcto!':b?'✘ Frase incorrecta':'⏱ ¡Tiempo agotado!';setTimeout(()=>{box.hidden=true;res()},1200)};
+ o.forEach(t=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>fin(b,t==ok);$('qo').appendChild(b)});
+ const iv=setInterval(()=>{const p=1-(performance.now()-t0)/5000;bar.style.width=Math.max(0,p*100)+'%';if(p<=0)fin(null,false)},50)})}
+function compP(n,cb,ch){return new Promise(res=>{let c=0;$('cc').textContent=`0/${n}`;bC.disabled=false;bC.classList.add('beat');
+ bC.onclick=()=>{const now=performance.now(),d=now-last;last=now;totC++;if(c==0||(d>430&&d<700))goodC++;c++;(ch||ale).pump=1;$('cc').textContent=`${c}/${n}`;cb&&cb(c);
+  if(c>=n){bC.disabled=true;bC.classList.remove('beat');res()}}})}
+async function compA(ch,n){for(let i=1;i<=n;i++){ch.pump=1;$('cc').textContent=`${i}/${n}`;await sleep(545)}}
+function squeeze(){ambu.s=1;vic.v=1}
+function ventP(n){return new Promise(res=>{let c=0;$('vc').textContent=`0/${n}`;bV.disabled=false;
+ bV.onclick=()=>{c++;squeeze();$('vc').textContent=`${c}/${n}`;if(c>=n){bV.disabled=true;res()}}})}
+async function ventA(n){for(let i=1;i<=n;i++){await sleep(700);squeeze();$('vc').textContent=`${i}/${n}`;await sleep(900)}}
+function roleTxt(){$('rl').textContent='Tú: '+ME+' · '+(roles.aleComp?'Ale comprime · Jason ventila':'Ale ventila + DESA · Jason comprime')}
+async function swap(){roles.aleComp=!roles.aleComp;ale.comp=roles.aleComp;jas.comp=!roles.aleComp;
+ const [a,j]=roles.aleComp?[SL.chest,SL.head]:[SL.head,SL.chest];await Promise.all([go(ale,...a),go(jas,...j)]);face(ale);face(jas);roleTxt()}
+function shock(f){ecgShock(f);$('ds').textContent='DESA: descarga';vp.torso.material.color.set(0xffffff);vic.v=2;setTimeout(()=>vp.torso.material.color.set(0xd9382b),250)}
+async function analysis(fin){const aleOp=(!roles.aleComp)==(ME=='Ale');$('ds').textContent='DESA: listo';
+ if(aleOp){say('DESA','Pulsa para iniciar el análisis del ritmo.');await act('📟 Analizar ritmo (DESA)')}
+ $('ds').textContent='DESA: analizando…';say('DESA','Analizando ritmo cardiaco. No toquen a la víctima.');await sleep(4000);
+ $('ds').textContent='DESA: descarga indicada';say('DESA','Descarga indicada. Todos fuera de la víctima.');
+ if(aleOp)await act('⚡ DAR DESCARGA');else{const o=roles.aleComp?'Jason':'Ale';say(o,'Todos fuera, doy la descarga.');if(o=='Ale')speak('Ale','Todos fuera, doy la descarga.');await sleep(1800)}
+ shock(fin);say('DESA',fin?'Descarga administrada. Continúen vigilando a la víctima.':'Descarga administrada. Se cambia el reanimador.');await sleep(1800);if(fin)return;
+ step(8,'Cambio de reanimador');await swap();tDesa=performance.now();$('ds').textContent='DESA: en espera'}
+let AC;function ac(){if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state=='suspended')AC.resume();return AC}
+function siren(vol,rise){const a=ac(),o=a.createOscillator(),e=a.createOscillator(),f=a.createBiquadFilter(),g=a.createGain();o.type='sawtooth';e.type='sawtooth';e.frequency.value=48;f.type='lowpass';f.frequency.value=1600;
+ g.gain.setValueAtTime(.001,a.currentTime);g.gain.linearRampToValueAtTime(vol,a.currentTime+rise);o.connect(f);e.connect(g);f.connect(g);g.connect(a.destination);o.start();e.start();
+ const iv=setInterval(()=>{o.frequency.setTargetAtTime(Math.floor(a.currentTime/.55)%2?960:720,a.currentTime,.03)},80);
+ return{stop(){clearInterval(iv);g.gain.setTargetAtTime(.0001,a.currentTime,.4);setTimeout(()=>{o.stop();e.stop()},2000)}}}
+function thud(){const a=ac(),o=a.createOscillator(),g=a.createGain();o.frequency.setValueAtTime(110,a.currentTime);o.frequency.exponentialRampToValueAtTime(40,a.currentTime+.2);g.gain.setValueAtTime(.25,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+.25);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.3)}
+function beep(){const a=ac(),o=a.createOscillator(),g=a.createGain();o.type='square';o.frequency.value=1000;g.gain.setValueAtTime(.05,a.currentTime);g.gain.setTargetAtTime(.0001,a.currentTime+.12,.02);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.3)}
+let nz;function fxOn(){const a=ac(),b=a.createBuffer(1,a.sampleRate,a.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;const s=a.createBufferSource();s.buffer=b;s.loop=true;const f=a.createBiquadFilter();f.type='bandpass';f.frequency.value=2500;const g=a.createGain();g.gain.value=.05;s.connect(f);f.connect(g);g.connect(a.destination);s.start();nz=s}
+function fxOff(){if(nz){try{nz.stop()}catch(e){}nz=null}}
+let voices=[];function loadV(){if(window.speechSynthesis)voices=speechSynthesis.getVoices().filter(v=>/^es/i.test(v.lang))}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=loadV;
+const VC={Ale:{p:.8,r:1,i:0},Jason:{p:1,r:1.2,i:1},DESA:{p:.4,r:.85,i:2},'Médico':{p:.55,r:.92,i:3}};
+function pickV(i){const m=voices.filter(v=>/jorge|diego|juan|pablo|carlos|enrique|miguel|male|david|alvaro|raul|sergio|google espa/i.test(v.name)&&!/monica|paulina|helena|laura|sabina|lucia|elvira|female|marisol|esperanza/i.test(v.name)),pool=m.length?m:voices;return pool.length?pool[i%pool.length]:null}
+let spkId=0;
+function babble(w,t){const a=ac(),n=Math.min(40,Math.max(3,Math.round(t.length/3))),base={Ale:105,Jason:125,DESA:95,'Médico':85}[w]||100;let tt=a.currentTime+.05;
+ for(let i=0;i<n;i++){const o=a.createOscillator(),f=a.createBiquadFilter(),g=a.createGain();o.type=w=='DESA'?'square':'sawtooth';o.frequency.setValueAtTime(base*(1+.15*Math.sin(i*1.7)),tt);f.type='bandpass';f.frequency.value=[500,700,400,900,600][i%5]*(w=='Médico'?.85:1);f.Q.value=4;g.gain.setValueAtTime(.001,tt);g.gain.linearRampToValueAtTime(.14,tt+.03);g.gain.linearRampToValueAtTime(.001,tt+.15);o.connect(f);f.connect(g);g.connect(a.destination);o.start(tt);o.stop(tt+.17);tt+=.14+(i%4==3?.08:0)}}
+function unlockVoice(){try{const u=new SpeechSynthesisUtterance('a');u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+function speak(w,t){const c=VC[w];if(!c||/^Pulsa/.test(t))return;const my=++spkId,txt=t.replace(/[…·¡]/g,' ');
+ if(w=='DESA'){try{beep()}catch(e){}}
+ if(!window.speechSynthesis){setTimeout(()=>{if(my==spkId)babble(w,txt)},w=='DESA'?350:30);return}
+ const u=new SpeechSynthesisUtterance(txt);u.lang='es-ES';u.pitch=c.p;u.rate=c.r;u.volume=1;const v=pickV(c.i);if(v){u.voice=v;u.lang=v.lang}
+ let started=false;u.onstart=()=>{started=true;if(w=='DESA')fxOn()};u.onend=u.onerror=()=>{if(w=='DESA')fxOff()};
+ try{speechSynthesis.cancel()}catch(e){}
+ setTimeout(()=>{if(my!=spkId)return;try{speechSynthesis.resume();speechSynthesis.speak(u)}catch(e){}},w=='DESA'?400:150);
+ setTimeout(()=>{if(my==spkId&&!started){try{speechSynthesis.cancel()}catch(e){}babble(w,txt)}},2200)}
+// ECG
+const ecg={mode:'off',t:0,blank:0,spike:0,next:null,buf:new Array(300).fill(0)};
+const ecgC=document.createElement('canvas');ecgC.width=300;ecgC.height=100;ecgC.hidden=true;ecgC.style.cssText='position:fixed;right:8px;top:calc(env(safe-area-inset-top,0px) + 64px);width:180px;height:60px;background:#06140d;border:1px solid #2a8;border-radius:8px;z-index:4;pointer-events:none';document.body.appendChild(ecgC);
+function ecgShock(conv){ecg.blank=.5;ecg.spike=1;ecg.next=conv?'sr':'fv'}
+let ecgLast=performance.now(),acc=0;
+function ecgStep(){requestAnimationFrame(ecgStep);const now=performance.now(),dt=Math.min(.1,(now-ecgLast)/1000);ecgLast=now;if(ecg.mode=='off')return;acc+=dt*100;
+ while(acc>=1){acc--;ecg.t+=.01;let v;
+  if(ecg.spike){v=3;ecg.spike=0}else if(ecg.blank>0){ecg.blank-=.01;v=(Math.random()-.5)*.02;if(ecg.blank<=0&&ecg.next){ecg.mode=ecg.next;ecg.next=null}}
+  else if(ecg.mode=='fv'){const t=ecg.t;v=(.55+.25*Math.sin(t*1.3))*(Math.sin(t*38+2*Math.sin(t*3))+.6*Math.sin(t*23.7))*.55+(Math.random()-.5)*.1}
+  else{const ph=(ecg.t*1.2)%1,g=(m,s,a)=>a*Math.exp(-((ph-m)**2)/(2*s*s));v=g(.18,.025,.14)+g(.3,.008,-.12)+g(.33,.012,1)+g(.36,.01,-.22)+g(.58,.05,.3)+(Math.random()-.5)*.015}
+  if(!ecg.blank)v+=((ale.comp?ale.pump:0)+(jas.comp?jas.pump:0))*.9;
+  ecg.buf.push(v);ecg.buf.shift()}
+ const x=ecgC.getContext('2d');x.fillStyle='#06140d';x.fillRect(0,0,300,100);x.strokeStyle='#0f3a24';x.lineWidth=1;for(let i=0;i<300;i+=20){x.beginPath();x.moveTo(i,0);x.lineTo(i,100);x.stroke()}for(let j=0;j<100;j+=20){x.beginPath();x.moveTo(0,j);x.lineTo(300,j);x.stroke()}
+ x.strokeStyle='#4dff88';x.lineWidth=2;x.beginPath();ecg.buf.forEach((v,i)=>{const y=62-Math.max(-1.2,Math.min(2.4,v))*26;i?x.lineTo(i,y):x.moveTo(i,y)});x.stroke();
+ x.fillStyle='#8fc';x.font='bold 13px sans-serif';x.fillText(ecg.mode=='fv'?'FV · fibrilación ventricular':'Ritmo sinusal normal',8,16)}
+ecgStep();
+let padsP=Promise.resolve();
+function gear(p,i){const b=p.b;
+ if(i==0){box(.5,.65,.25,0xd62828,0,.45,-.3,b);box(.4,.25,.05,0x8a1a1a,0,.35,-.45,b);
+  const t=new T.Mesh(new T.TorusGeometry(.26,.035,6,10),mat(0x222222));t.rotation.x=Math.PI/2;t.position.y=.93;b.add(t);
+  box(.04,.45,.04,0x222222,-.1,.7,.24,b);box(.04,.45,.04,0x222222,.1,.7,.24,b);box(.16,.05,.16,0xc0c0c0,0,.46,.25,b)}
+ if(i==1){box(.5,.65,.25,0x1e5bd8,0,.45,-.3,b);box(.4,.25,.05,0x123a8a,0,.35,-.45,b)}
+ if(i==2){box(.45,.32,.28,0x2a2f36,.72,-.2,.12,b);box(.3,.17,.02,0x66ff99,.72,-.18,.27,b);box(.22,.05,.05,0x111111,.72,0,.12,b)}}
+let ME='Ale';
+async function placePads(man){say('Jason','Coloco los parches: bajo la clavícula derecha y en el costado izquierdo.');
+ await go(jas,-5.3,-6.6);jas.rotation.y=0;jas.lean=.5;
+ if(man){setCam('zoom');await sleep(1400)}
+ for(const [p,x,z,c] of [[pad1,-5.45,-5.22,V(-5.4,1.5,-5.9)],[pad2,-4.95,-5.78,V(-5.1,1.1,-6.2)]]){
+  if(man){say('Tú',p==pad1?'1/2 · Arrastra el parche hasta la zona subclavia derecha (bajo la clavícula).':'2/2 · Ahora el otro parche, en el costado izquierdo.');
+   await trace(bez(V(jas.position.x+.2,1,jas.position.z-.1),c,V(x,.49,z)),{emoji:'🩹'});p.position.set(x,.49,z);p.visible=true}
+  else{p.position.set(jas.position.x+.3,1.1,jas.position.z+.3);p.visible=true;await tween(p,new T.Vector3(x,.49,z),900);await sleep(250)}}
+ if(man)setCam('close');
+ ecg.mode='fv';ecgC.hidden=false;jas.lean=0;say('Jason','Parches bien colocados y conectados al DESA.');await sleep(600);await go(jas,...SL.head);face(jas)}
+async function placeGuedel(man){say('Jason','Coloco la cánula de Guedel.');jas.lean=.55;
+ if(man){setCam('zoom');await sleep(1400);const M=V(-5.8,.62,-5.5);
+  say('Tú','1/2 · Introduce la cánula: arrastra por el arco hasta la boca.');
+  await trace(bez(V(-6.7,1.1,-5.5),V(-6.2,1.4,-5.5),M),{emoji:'🔶'});
+  guedel.position.copy(M);guedel.rotation.y=0;guedel.visible=true;
+  const rot=[];for(let i=0;i<30;i++){const a=Math.PI*i/29;rot.push(V(-5.8+.3*Math.sin(a),.75,-5.5+.35*Math.cos(a)))}
+  say('Tú','2/2 · Gira la cánula 180°: sigue el semicírculo.');
+  await trace(rot,{emoji:'🔄',st:[[M,'🔶']],cb:u=>{guedel.rotation.y=Math.PI*u}});
+  setCam('close')}
+ else{await sleep(500);guedel.position.set(-6.6,1,-5.5);guedel.visible=true;await tween(guedel,new T.Vector3(-5.8,.62,-5.5),1300)}
+ say('Jason','Cánula colocada. Coloco el AMBÚ sobre la cara.');await sleep(500);await tween(ambu,new T.Vector3(-5.9,.68,-5.5),1000);jas.lean=0;await sleep(500)}
+const MG={cv:document.createElement('canvas')};MG.cv.style.cssText='position:fixed;inset:0;z-index:5;pointer-events:none;touch-action:none';document.body.appendChild(MG.cv);
+const V=(x,y,z)=>new T.Vector3(x,y,z);
+function bez(a,b,c,n=30){const r=[];for(let i=0;i<n;i++){const t=i/(n-1),u=1-t;r.push(a.clone().multiplyScalar(u*u).add(b.clone().multiplyScalar(2*u*t)).add(c.clone().multiplyScalar(t*t)))}return r}
+function trace(world,o){return new Promise(res=>{const cv=MG.cv,ctx=cv.getContext('2d'),n=world.length;let prog=0,drag=false,done=false;
+ const sp=v=>{const q=v.clone().project(cam);return{x:(q.x+1)/2*innerWidth,y:(1-q.y)/2*innerHeight}};
+ const P=()=>world.map(sp),I=()=>Math.round(prog*(n-1)),d=(e,q)=>Math.hypot(e.clientX-q.x,e.clientY-q.y);
+ cv.style.pointerEvents='auto';
+ function draw(){if(done)return;requestAnimationFrame(draw);cv.width=innerWidth;cv.height=innerHeight;const p=P(),k=I();ctx.lineCap='round';ctx.lineJoin='round';
+  const line=(a,b,c,w)=>{ctx.beginPath();ctx.strokeStyle=c;ctx.lineWidth=w;p.slice(a,b+1).forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.stroke()};
+  ctx.setLineDash([4,16]);line(0,n-1,'#ffd23f99',8);ctx.setLineDash([]);if(k>0)line(0,k,'#ffd23f',12);
+  const e=p[n-1],pu=1+.2*Math.sin(performance.now()/150);ctx.beginPath();ctx.arc(e.x,e.y,16*pu,0,7);ctx.strokeStyle='#4cd07d';ctx.lineWidth=4;ctx.stroke();
+  ctx.font='34px serif';ctx.textAlign='center';(o.st||[]).forEach(([v,m])=>{const q=sp(v);ctx.fillText(m,q.x,q.y+10)});
+  const c=p[k];if(!drag&&k==0){ctx.beginPath();ctx.arc(c.x,c.y,28*pu,0,7);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke()}ctx.fillText(o.emoji,c.x,c.y+12)}
+ cv.onpointerdown=e=>{if(d(e,P()[I()])<70){drag=true;cv.setPointerCapture(e.pointerId)}};
+ cv.onpointermove=e=>{if(!drag)return;const p=P();let bi=-1,bd=1e9;for(let i=I();i<Math.min(n,I()+10);i++){const q=d(e,p[i]);if(q<bd){bd=q;bi=i}}
+  if(bd<60&&bi>I()){prog=bi/(n-1);o.cb&&o.cb(prog);if(bi>=n-1){done=true;drag=false;cv.style.pointerEvents='none';cv.width=cv.width;res()}}};
+ cv.onpointerup=()=>{drag=false};draw()})}
+async function mg1(){ale.comp=false;speak('Ale','Efectúa la maniobra frente-mentón.'.replace('Efectúa','Efectúo'));setCam('zoom');await sleep(1600);
+ const F=V(-6.05,.55,-5.5),C=V(-5.62,.55,-5.5);
+ say('Ale','1/3 · Arrastra la mano derecha por el arco hasta la frente.');await trace(bez(V(-5.5,.9,-4.3),V(-5.9,1.3,-4.9),F),{emoji:'🖐',cb:p=>ale.lean=.3*p});
+ say('Ale','2/3 · Ahora la otra mano, por el arco hasta el mentón.');await trace(bez(V(-4.9,.9,-4.3),V(-5.2,1.1,-5.0),C),{emoji:'✋',st:[[F,'🖐']]});
+ say('Ale','3/3 · Tracción: arrastra siguiendo el arco para llevar la cabeza hacia atrás.');
+ await trace(bez(V(-5.62,.6,-5.5),V(-5.62,1.4,-5.5),V(-5.95,1.2,-5.5)),{emoji:'✋',st:[[F,'🖐']],cb:p=>{vp.rotation.x=-Math.PI/2-.12*p}});
+ say('Ale','Vía aérea abierta.');await sleep(600)}
+async function mg2(){speak('Ale','Efectúo la secuencia ver, oír, sentir.');setCam('zoom');ale.comp=false;ale.lean=0;await sleep(800);
+ say('Ale','Arrastra por la línea para acercar tu cabeza al pecho de la víctima: ver, oír y sentir.');
+ await trace(bez(V(-5.2,2,-4.3),V(-5.1,1.7,-5.0),V(-5.15,.9,-5.4)),{emoji:'👁',cb:p=>{ale.lean=.7*p}});
+ say('Ale','Mirando el tórax, escuchando y sintiendo…');await sleep(1200);ale.lean=0;ale.comp=true;setCam('close')}
+async function auto1(){ale.comp=false;setCam('zoom');say('Ale','Efectúo la maniobra frente-mentón.');speak('Ale','Efectúo la maniobra frente-mentón.');ale.lean=.3;await sleep(1800);vp.rotation.x=-Math.PI/2-.12;await sleep(1500)}
+async function auto2(){say('Ale','Efectúo la secuencia ver, oír, sentir.');speak('Ale','Efectúo la secuencia ver, oír, sentir.');ale.lean=.7;await sleep(3500);ale.lean=0;ale.comp=true;setCam('close')}
+async function main(){const J=ME=='Jason';
+ setCam('wide');const sA=siren(.05,1.2);say('Jason','Llegamos al lugar del aviso.');await sleep(2200);sA.stop();thud();ale.visible=jas.visible=true;await Promise.all([go(ale,5.3,5.5),go(jas,5.3,4.4)]);
+ step(1,'Jason evalúa la escena');say('Jason','Evaluando la escena…');await sleep(800);
+ await quiz('Jason','frase de evaluación de la escena','Hay una persona en el suelo',['La escena es segura, no hay nadie','Es una persona dormida, seguimos']);
+ say('Jason','Hay una persona en el suelo. ¡Vamos!');setCam('close');
+ await Promise.all([go(ale,5,-3.2).then(()=>go(ale,-3,-4.2)).then(()=>go(ale,...SL.chest)),
+  go(jas,6,-3.8).then(()=>go(jas,-3,-5.6)).then(()=>go(jas,...SL.head))]);face(ale);face(jas);ale.comp=true;roleTxt();
+ step(2,'Ale valora a la víctima');
+ if(J){say('Ale','Valoro a la víctima…');await sleep(1200)}else{say('Tú','Pulsa para valorar a la víctima.');await act('🔎 Valorar víctima')}
+ say('Ale','Víctima inconsciente. Jason prepara el DESA y el AMBÚ.');speak('Ale','Valoro a la víctima. No responde.');
+ if(J){await sleep(2800);say('Tú','Prepara el material.');await act('🧰 Preparar DESA y AMBÚ');speak('Jason','Preparo el DESA y el AMBÚ.');desa.visible=ambu.visible=true;await sleep(1800)}
+ else{setTimeout(()=>speak('Jason','Preparo el DESA y el AMBÚ.'),2800);desa.visible=ambu.visible=true;await sleep(1800)}
+ step(3,'Maniobra frente-mentón');
+ if(J)await auto1();else{say('Tú','Abre la vía aérea.');await act('🖐 Maniobra frente-mentón');await mg1()}
+ step(4,'Ver – oír – sentir');
+ if(J)await auto2();else{say('Tú','Comprueba la respiración (máx. 10 s).');await act('👁👂✋ Ver-oír-sentir');await mg2()}
+ say('Ale','Mirando, escuchando, sintiendo… No respira.');await sleep(2000);
+ step(5,'Jason avisa a la base');if(J){say('Tú','Avisa a la base.');await act('📻 Avisar a la base y pedir SVA')}
+ say('Jason','Base, víctima en PCR. Solicito una unidad de SVA.');await sleep(2800);
+ step(6,'Compresiones y parches');
+ if(J){say('Ale','Empiezo con las compresiones.');speak('Ale','Empiezo con las compresiones.');padsP=placePads(true);await Promise.all([compA(ale,30),padsP]);say('Tú','Ale llegó a 30 compresiones. Enciende el DESA.');await act('📟 Encender DESA')}
+ else{say('Tú','¡Comprime al ritmo del botón! Jason colocará los parches.');speak('Ale','Empiezo con las compresiones.');
+  await compP(30,c=>{if(c==12){padsP=placePads(false)}if(c==25){say('Jason','Enciendo el DESA al llegar a 30.')}})}
+ await padsP;$('ds').textContent='DESA: encendido';say('DESA','Analizando ritmo… Descarga indicada.');await sleep(2800);
+ step(7,'Jason da la descarga');await quiz('Jason','frase antes de la descarga','Todos fuera, voy a dar la descarga',['Voy a dar la descarga, sigan comprimiendo','Atención, retiro los parches ahora']);
+ if(J){say('Tú','Descarga indicada.');await act('⚡ DAR DESCARGA')}
+ shock(0);say('DESA','Descarga administrada.');await sleep(1500);
+ step(8,'Cánula de Guedel');await placeGuedel(J);
+ tDesa=performance.now();let since=0;
+ for(nCy=1;nCy<=10;nCy++){$('cy').textContent=`Ciclos 30:2: ${nCy}/10`;step(6,`Ciclo ${nCy} de 10`);
+  $('cc').textContent='0/30';$('vc').textContent='0/2';
+  const comp=roles.aleComp?ale:jas,vent=roles.aleComp?jas:ale,mine=(comp==ale)==(ME=='Ale'),nm=x=>x==ale?'Ale':'Jason';
+  if(mine){say('Tú','¡30 compresiones al ritmo del botón!');await compP(30,null,comp);say(nm(vent),'Ventilo con el AMBÚ.');await ventA(2)}
+  else{say(nm(comp),'Comprimo, 30.');await compA(comp,30);say('Tú','¡Dos ventilaciones con el AMBÚ!');await ventP(2)}
+  since++;if(nCy==10){await analysis(true)}else if(since>=5||performance.now()-tDesa>=120000){await analysis();since=0}}
+ step(9,'Vigilar hasta llegada de SVA');$('cy').textContent='Ciclos 30:2: 10/10';speak('Ale','Vigilamos a la víctima hasta que llegue el SVA.');await sleep(3200);await arrival();await end()}
+async function arrival(){setCam('wide');say('Jason','Se oye la sirena… llega la unidad de SVA.');ambB.visible=true;ambB.position.z=26;
+ const sB=siren(.09,4);await new Promise(r=>{ambB.drive={z1:6.2,r}});sB.stop();thud();say('Jason','La unidad de SVA ha llegado.');await sleep(900);setCam('close');
+ const T0=[[-3.2,-5],[-3.7,-3.6],[-4.4,-6.8]];
+ await Promise.all(T0.map((t,i)=>{const p=person(0xcfe83a,['Médico','Enfermero','TES'][i],'#ffb347',1);gear(p,i);p.position.set(4.7,0,5.4+i*.8);S.add(p);movers.push(p);
+  return go(p,5,3).then(()=>go(p,5,-3.2)).then(()=>go(p,t[0],t[1])).then(()=>face(p))}));
+ say('Médico','Nos hacemos cargo. ¡Buen trabajo, equipo!');await sleep(1500)}
+async function end(){const q=totC?Math.round(goodC/totC*100):100;
+ $('ov').hidden=false;$('ov').innerHTML=`<div class="card"><h1>✅ 10 ciclos completados</h1><p>Jason y Ale vigilan a la víctima hasta la llegada del SVA.</p><p>Frases falladas: <b>${errors}</b><br>Ritmo de compresiones correcto: <b>${q}%</b></p><button onclick="location.reload()">Jugar de nuevo</button></div>`}
+function start(me){ME=me;ac();loadV();unlockVoice();$('ov').hidden=true;main()}
+$('go').onclick=()=>start('Ale');$('goJ').onclick=()=>start('Jason');
+</script></body></html>
